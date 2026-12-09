@@ -60,8 +60,8 @@
   },
   "logo": {
     "href": "https://gofastmcp.com",
-    "dark": "/assets/brand/wordmark-white.png",
-    "light": "/assets/brand/wordmark.png"
+    "dark": "/assets/brand/wordmark-white.svg",
+    "light": "/assets/brand/wordmark.svg"
   },
   "name": "FastMCP",
   "navbar": {
@@ -169,6 +169,7 @@
                       "servers/storage-backends",
                       "servers/sessions",
                       "servers/extensions",
+                      "servers/events",
                       "servers/tasks",
                       "servers/versioning"
                     ]
@@ -369,6 +370,7 @@
                     "group": "Upgrading",
                     "icon": "up",
                     "pages": [
+                      "getting-started/upgrading/from-fastmcp-4-1",
                       "getting-started/upgrading/from-fastmcp-3",
                       "getting-started/upgrading/from-fastmcp-2",
                       "getting-started/upgrading/from-mcp-sdk-v1",
@@ -417,7 +419,7 @@
             "icon": "code"
           }
         ],
-        "version": "v4.0.5"
+        "version": "v4"
       },
       {
         "$ref": "./v3-navigation.json"
@@ -559,15 +561,79 @@
     {
       "source": "/servers/transforms/namespacing",
       "destination": "/servers/transforms/transforms"
+    },
+    {
+      "source": "/deployment/asgi",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/fastmcp",
+      "destination": "/servers/server"
+    },
+    {
+      "source": "/servers/auth/bearer",
+      "destination": "/servers/auth/token-verification"
+    },
+    {
+      "source": "/servers/openapi",
+      "destination": "/integrations/openapi"
+    },
+    {
+      "source": "/patterns/openapi",
+      "destination": "/integrations/openapi"
+    },
+    {
+      "source": "/patterns/fastapi",
+      "destination": "/integrations/fastapi"
+    },
+    {
+      "source": "/patterns/http-requests",
+      "destination": "/servers/dependency-injection"
+    },
+    {
+      "source": "/deployment/self-hosted",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/dependencies",
+      "destination": "/servers/dependency-injection"
+    },
+    {
+      "source": "/servers/mount",
+      "destination": "/servers/composition"
+    },
+    {
+      "source": "/servers/transport",
+      "destination": "/deployment/running-server"
+    },
+    {
+      "source": "/servers/transports",
+      "destination": "/deployment/running-server"
+    },
+    {
+      "source": "/deployment/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/getting-started/quickstart"
     }
   ],
   "search": {
-    "prompt": "Search the docs..."
+    "prompt": "Search..."
   },
   "seo": {
     "metatags": {
       "canonical": "https://gofastmcp.com/docs"
     },
+    "paths": [
+      {
+        "path": "v2",
+        "metatags": {
+          "robots": "noindex"
+        }
+      }
+    ],
     "organization": {
       "name": "FastMCP",
       "legalName": "Prefect Technologies, Inc.",

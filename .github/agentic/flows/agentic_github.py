@@ -3,8 +3,21 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 
 REPOSITORY = "PrefectHQ/fastmcp"
+WRITE_ROLES = frozenset({"admin", "maintain", "write"})
+
+
+def can_write(read: Callable[[str], object], login: str) -> bool:
+    """Whether `login` has write, maintain or admin access to the repository."""
+    grant = read(f"repos/{REPOSITORY}/collaborators/{login}/permission")
+    if not isinstance(grant, dict):
+        raise ValueError("Invalid collaborator permission")
+    # `permission` folds maintain into write; `role_name` names the actual role.
+    return (
+        grant.get("role_name") in WRITE_ROLES or grant.get("permission") in WRITE_ROLES
+    )
 
 
 class GitHub:
@@ -30,7 +43,8 @@ class GitHub:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return None if response.status == 204 else json.load(response)
         except urllib.error.HTTPError as error:
-            if error.code == 404 and body is None:
+            # Absent (404) or deleted (410): a read finds nothing.
+            if error.code in (404, 410) and body is None:
                 return None
             raise
 

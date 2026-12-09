@@ -2,10 +2,14 @@ import asyncio
 import json
 import sys
 from contextlib import suppress
+from typing import Any, cast
 from unittest.mock import AsyncMock, call
 
+import httpx2
 import pytest
 from mcp import MCPError
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
+from mcp.shared._httpx_utils import McpHttpClientFactory
 from mcp_types import TextResourceContents
 
 from fastmcp import Context
@@ -13,7 +17,7 @@ from fastmcp.client import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.server import FastMCP
-from fastmcp.utilities.tests import ASGIServer, asgi_server
+from fastmcp.utilities.tests import ASGIServer, asgi_server, run_server_async
 
 
 def create_test_server() -> FastMCP:
@@ -188,6 +192,38 @@ async def test_session_id_callback(streamable_http_server: ASGIServer):
         assert session_id is not None
 
 
+async def test_new_client_reports_its_own_session_id(
+    streamable_http_server: ASGIServer,
+):
+    """A `Client.new()` clone connected alongside the original keeps its own
+    session id (#7094)."""
+    a = Client(transport=streamable_http_server.transport(), mode="legacy")
+    b = a.new()
+    async with a, b:
+        await a.ping()
+        await b.ping()
+        await a.ping()
+        a_id = a.transport.get_session_id()
+        b_id = b.transport.get_session_id()
+    assert a_id is not None and b_id is not None
+    assert a_id != b_id
+
+
+async def test_new_config_client_reports_its_own_session_id():
+    """A single-server MCP config clone keeps its own session id too."""
+    async with run_server_async(FastMCP("s")) as url:
+        a = Client({"mcpServers": {"only": {"url": url}}}, mode="legacy")
+        b = a.new()
+        async with a, b:
+            await a.ping()
+            await b.ping()
+            await a.ping()
+            a_id = a.transport.get_session_id()
+            b_id = b.transport.get_session_id()
+    assert a_id is not None and b_id is not None
+    assert a_id != b_id
+
+
 @pytest.mark.parametrize("streamable_http_server", [True, False], indirect=True)
 async def test_greet_with_progress_tool(streamable_http_server: ASGIServer):
     """Test calling the greet tool."""
@@ -244,6 +280,33 @@ async def test_stateless_http_still_accepts_post(
         assert result.data == "Hello, World!"
 
 
+async def test_max_request_body_size():
+    """A body over the default limit is only accepted once the limit is raised."""
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "greet", "arguments": {"name": "World"}},
+    }
+    # Pad with whitespace: debug logging a 4 MiB argument takes seconds.
+    body = json.dumps(request).ljust(DEFAULT_MAX_REQUEST_BODY_SIZE + 1)
+    headers = {"accept": "application/json", "content-type": "application/json"}
+
+    async def post(**kwargs: Any) -> httpx2.Response:
+        async with asgi_server(
+            create_test_server(), stateless_http=True, json_response=True, **kwargs
+        ) as running_server:
+            async with running_server.http_client(headers=headers) as http_client:
+                return await http_client.post(running_server.url, content=body)
+
+    response = await post()
+    assert response.status_code == 413
+
+    response = await post(max_request_body_size=2 * DEFAULT_MAX_REQUEST_BODY_SIZE)
+    assert response.status_code == 200
+    assert response.json()["result"]["content"][0]["text"] == "Hello, World!"
+
+
 async def test_nested_streamable_http_server_resolves_correctly(nested_server: str):
     """Test patch for https://github.com/modelcontextprotocol/python-sdk/pull/659"""
     async with Client(
@@ -276,3 +339,35 @@ class TestTimeout:
         async with streamable_http_server.client(timeout=2) as client:
             with pytest.raises(MCPError):
                 await client.call_tool("sleep", {"seconds": 0.2}, timeout=0.1)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize("client_timeout", [None, 0.25])
+async def test_factory_owned_timeout_is_preserved(
+    streamable_http_server: ASGIServer, mode: str, client_timeout: float | None
+):
+    """A factory's own timeout stands when the client sets none, and an
+    explicit client timeout is still forwarded to the factory, extending
+    but never shortening MCP's 300s read default."""
+    created: list[httpx2.AsyncClient] = []
+
+    def factory(**kwargs: Any) -> httpx2.AsyncClient:
+        kwargs.setdefault("timeout", httpx2.Timeout(0.15))
+        http_client = streamable_http_server.http_client(**kwargs)
+        created.append(http_client)
+        return http_client
+
+    transport = StreamableHttpTransport(
+        streamable_http_server.url,
+        httpx_client_factory=cast(McpHttpClientFactory, factory),
+    )
+    async with Client(transport, timeout=client_timeout, mode=mode):
+        pass
+
+    expected = (
+        httpx2.Timeout(0.15)
+        if client_timeout is None
+        else httpx2.Timeout(30.0, read=max(300.0, client_timeout))
+    )
+    assert created
+    assert all(client.timeout == expected for client in created)

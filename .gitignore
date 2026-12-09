@@ -85,3 +85,6 @@ plans/
 *.changes
 .pybuild/
 *.orig
+
+# hypothesis example database (property-based test campaigns)
+.hypothesis/

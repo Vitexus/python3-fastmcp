@@ -13,6 +13,9 @@ from prefect.server.utilities.user_templates import (
     register_user_template_filters,
     render_user_template_sync,
 )
+from prefect.utilities.schema_tools.hydration import HydrationContext, hydrate
+
+from flows.agentic_backlog import Intake
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -72,6 +75,19 @@ def automations(tmp_path):
             "CAPTURE": str(tmp_path),
             "INTAKE_ID": intake,
             "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/test/workspaces/test",
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["bash", str(ROOT / "scripts/agentic_stack.sh"), "pr-review-events", intake],
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "CAPTURE": str(tmp_path),
+            "INTAKE_ID": intake,
+            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/a/workspaces/w",
         },
         check=True,
         capture_output=True,
@@ -211,9 +227,8 @@ def test_failure_alert_shows_the_cause_and_one_run_link(automations):
             },
         },
     )
-    assert "triage skipped some issues" in message
+    assert "triage gave up on an issue after 3 tries" in message
     assert "#4866: contribution verification did not complete" in message
-    assert "retry on later runs" in message
     assert message.count("https://app.prefect.cloud/runs/run") == 1
     failed = render_user_template_sync(
         configs["fastmcp-triage-failure-alert"]["actions"][0]["body"],
@@ -222,53 +237,73 @@ def test_failure_alert_shows_the_cause_and_one_run_link(automations):
     assert failed.startswith("❌ triage failed before finishing\nboom\n")
 
 
-def test_notification_announces_admitted_issues_only(automations):
-    configs, controller, intake = automations
-    config = configs["fastmcp-triage-run-started"]
-    trigger = AutomationCore.model_validate(config).trigger
-    run_id = str(uuid4())
+@pytest.mark.parametrize("kind", ["issue", "pr"])
+def test_launch_passes_the_event_sender_to_intake(automations, kind):
+    configs, _, _ = automations
+    event = github_event(configs, kind=kind)
+    parameters = hydrate(
+        configs["fastmcp-triage-on-github-" + kind]["actions"][0]["parameters"],
+        HydrationContext(
+            raise_on_error=True, render_jinja=True, jinja_context={"event": event}
+        ),
+    )
+    config = Intake.model_validate(parameters["config"])
+    target = "issues" if kind == "issue" else "pull_requests"
+    assert config.sender == "zzstoatzz"
+    assert getattr(config, target) == [6089]
+    # The sender does not split the shared event queue.
+    assert config.scope() == Intake(queue="events", **{target: [6089]}).scope()
 
-    def event(deployment):
+
+def test_outcome_notification_posts_the_emitted_text_verbatim(automations):
+    configs, _, _ = automations
+    assert "fastmcp-triage-run-started" not in configs
+    config = configs["fastmcp-triage-outcome"]
+    trigger = AutomationCore.model_validate(config).trigger
+    text = (
+        "<https://github.com/PrefectHQ/fastmcp/issues/6344|#6344> A &lt;b&gt; title"
+        " · @reporter → close? Promotional\n"
+        "<https://github.com/PrefectHQ/fastmcp/issues/6349|#6349> → needs repro info"
+    )
+
+    def event(name, resource):
         return Event.model_validate(
             {
                 "id": uuid4(),
                 "occurred": datetime.now(UTC),
-                "event": "prefect.flow-run.Running",
-                "resource": {
-                    "prefect.resource.id": "prefect.flow-run." + run_id,
-                    "prefect.resource.name": "fastmcp-stack-intake-" + run_id,
-                },
-                "related": [
-                    {
-                        "prefect.resource.id": "prefect.deployment." + deployment,
-                        "prefect.resource.role": "deployment",
-                    }
-                ],
+                "event": name,
+                "resource": {"prefect.resource.id": resource},
+                "payload": {"text": text},
             }
         )
 
-    assert not trigger.covers(event(intake))
-    assert trigger.covers(event(controller))
-    register_user_template_filters(
-        {"ui_url": lambda run: "https://app.prefect.cloud/runs/" + run["id"]}
-    )
-    message = render_user_template_sync(
-        config["actions"][0]["body"],
-        {
-            "flow_run": {
-                "id": run_id,
-                "parameters": {
-                    "batch": {
-                        "groups": [
-                            {"items": [{"issue_number": 123}, {"issue_number": 456}]},
-                        ]
-                    }
-                },
-            },
-        },
-    )
-    assert message == (
-        "Accepted for triage: <https://github.com/PrefectHQ/fastmcp/issues/123|#123>, "
-        "<https://github.com/PrefectHQ/fastmcp/issues/456|#456>\n"
-        f"<https://app.prefect.cloud/runs/{run_id}|Follow triage>"
-    )
+    outcome = event("fastmcp.triage.outcome", f"fastmcp.triage.intake.{uuid4()}")
+    assert trigger.covers(outcome) and trigger.expects(outcome.event)
+    other = event("prefect.flow-run.Running", f"prefect.flow-run.{uuid4()}")
+    assert not (trigger.covers(other) and trigger.expects(other.event))
+    body = config["actions"][0]["body"]
+    assert render_user_template_sync(body, {"event": outcome}) == text
+
+
+@pytest.mark.parametrize(
+    "kwargs,accepted",
+    [
+        ({}, True),
+        ({"body": "Refactor skill snapshots"}, True),
+        ({"action": "synchronize"}, True),
+        ({"action": "ready_for_review"}, True),
+        ({"action": "edited", "changes": {"body": {"from": "old"}}}, False),
+        ({"draft": True}, False),
+        ({"sender": "Bot"}, False),
+        ({"kind": "issue"}, False),
+    ],
+)
+def test_pr_review_runs_on_each_new_ready_head(automations, kwargs, accepted):
+    configs, _, intake = automations
+    config = configs["fastmcp-pr-review-on-github-pr"]
+    trigger = AutomationCore.model_validate(config).trigger
+    event = github_event(configs, **kwargs)
+    assert (trigger.covers(event) and trigger.expects(event.event)) is accepted
+    action = config["actions"][0]
+    assert action["deployment_id"] == intake
+    assert action["parameters"]["number"]["value"]["template"].endswith("|int }}")
