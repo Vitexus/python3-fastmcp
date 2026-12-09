@@ -13,3 +13,4 @@ pyyaml python3-yaml
 joserfc python3-joserfc
 python_multipart python3-python-multipart
 pydantic_settings python3-pydantic-settings
+jsonschema python3-jsonschema

@@ -1,3 +1,15 @@
+fastmcp (4.2.8~dev63-1) unstable; urgency=medium
+
+  * Merge upstream main @ 74f91b2f (v4.2.7 + 63 commits).
+  * Require Python >= 3.11 like upstream; drop Ubuntu jammy (Python
+    3.10) from the Jenkins build matrix.
+  * Update dependencies: drop python3-authlib (no longer imported), add
+    python3-jsonschema, raise floors for mcp, joserfc, opentelemetry-api
+    (CVE-2026-126360), starlette and uncalled-for; allow py-key-value-
+    aio < 0.6.
+
+ -- Vítězslav Dvořák <info@vitexsoftware.cz>  Wed, 09 Dec 2026 16:56:06 +0100
+
 fastmcp (4.2.0~a3-2) unstable; urgency=medium
 
   * Merge upstream main (21 commits since v4.2.0a3): auth/security fixes

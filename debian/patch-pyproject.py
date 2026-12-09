@@ -15,21 +15,21 @@ import re
 import sys
 
 DEPENDENCIES = """dependencies = [
-    "authlib>=1.6.11",
     "cyclopts>=4.0.0",
     "exceptiongroup>=1.2.2",
     "griffelib>=2.0.0",
     "httpx2>=2.5.0",
-    "joserfc>=1.5.0",
+    "joserfc>=1.7.6",
     "jsonref>=1.1.0",
+    "jsonschema>=4.20.0",
     "jsonschema-path>=0.3.4",
-    "mcp>=2.0.0",
-    "mcp-types>=2.0.0",
-    "openapi-pydantic>=0.5.1",
-    "opentelemetry-api>=1.28.0",
+    "mcp>=2.3.0,<3.0.0",
+    "mcp-types>=2.0.0,<3.0.0",
+    "openapi-pydantic>=0.6.0",
+    "opentelemetry-api>=1.45.2",
     "packaging>=24.0",
     "platformdirs>=4.0.0",
-    "py-key-value-aio[filetree,keyring,memory]>=0.4.4,<0.5.0",
+    "py-key-value-aio[filetree,keyring,memory]>=0.4.6,<0.6.0",
     "pydantic[email]>=2.12.0",
     "pydantic-settings>=2.0.0",
     "pyperclip>=1.9.0",
@@ -39,7 +39,7 @@ DEPENDENCIES = """dependencies = [
     "rich>=13.9.4",
     "starlette>=1.0.1",
     "typing-extensions>=4.0.0",
-    "uncalled-for>=0.4.0",
+    "uncalled-for>=0.6.1",
     "uvicorn>=0.35",
     "watchfiles>=1.0.0",
     "websockets>=15.0.1",
@@ -71,8 +71,8 @@ def patch(path: str, version: str) -> None:
         "",
         text,
     )
-    # Jammy's hatchling treats unknown keys under [tool.hatch.metadata] as
-    # metadata hook names and rejects allow-direct-references. The static
+    # Older hatchling releases treat unknown keys under [tool.hatch.metadata]
+    # as metadata hook names and reject allow-direct-references. The static
     # dependency list below has no direct references, so the flag is unused.
     text = re.sub(
         r"\[tool\.hatch\.metadata\]\nallow-direct-references = true\n+",
@@ -85,7 +85,7 @@ def patch(path: str, version: str) -> None:
     if count != 1:
         raise RuntimeError("could not locate dependencies = [...] block to replace")
 
-    # hatchling shipped with bookworm and jammy rejects classifiers for
+    # hatchling shipped with bookworm rejects classifiers for
     # Python versions newer than the interpreter it was packaged with
     # ("Unknown classifier ... Python :: 3.13"). Drop the versioned ones;
     # they are not needed to build the wheel.
